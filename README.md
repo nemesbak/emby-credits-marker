@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="thumb.png" width="96" alt="">
+
 # Emby Credits Marker
 
 **Skip the end credits in Emby — a feature it has no built-in equivalent for.**
