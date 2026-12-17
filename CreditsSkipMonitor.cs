@@ -280,7 +280,6 @@ namespace Emby.CreditsMarker
         private void EscalateBreak(SessionInfo session, string dk, DateTime now)
         {
             if (session == null || string.IsNullOrEmpty(session.Id) || !session.SupportsRemoteControl) return;
-            if (!GetOpts().BreakRunawayLoops) return;
 
             var b = _breakers.GetOrAdd(dk, _ => new Breaker());
             bool send = false;
@@ -414,8 +413,7 @@ namespace Emby.CreditsMarker
                 }
                 if (credits == NoMarker) return;
 
-                long grace = Math.Max(0, opts.AutoSkipGraceSeconds) * TicksPerSecond;
-                if (pos < credits + grace) return;
+                if (pos < credits) return;
 
                 // marker must be a sane distance in (guards a bad detection at, say, 56%)
                 if (credits < (long)(runtime * 0.75)) return;

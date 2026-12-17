@@ -12,7 +12,6 @@ namespace Emby.CreditsMarker.Core
         public bool Fingerprint = true;
         public double FingerprintTailFraction = 0.30;
         public double FingerprintMinRunSeconds = 20;
-        public double? FixedFallbackFraction;    // null = off
         public int TimeoutSeconds = 900;
 
         public static double Clamp(double v, double lo, double hi) => v < lo ? lo : (v > hi ? hi : v);

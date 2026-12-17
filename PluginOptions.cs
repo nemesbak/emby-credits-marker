@@ -59,10 +59,6 @@ namespace Emby.CreditsMarker
         [DescriptionL("Comma-separated usernames the auto-skip applies to. Empty = everyone.")]
         public string AutoSkipUsers { get; set; } = "";
 
-        [DisplayNameL("Grace before skipping (seconds)")]
-        [DescriptionL("Wait this many seconds into the credits before skipping. 0 = skip as soon as they start.")]
-        public int AutoSkipGraceSeconds { get; set; } = 0;
-
         [DisplayNameL("On-screen notice when skipping")]
         [DescriptionL("Show a short message in the player just before the auto-skip, so it doesn't look like a glitch. Rendered the same way as Emby's own notices.")]
         public bool AutoSkipNotice { get; set; } = true;
@@ -71,77 +67,21 @@ namespace Emby.CreditsMarker
         [DescriptionL("The message shown when auto-skipping. Leave empty to use a built-in message in the server's language.")]
         public string AutoSkipNoticeText { get; set; } = "";
 
-        [DisplayNameL("Break client playback loops")]
-        [DescriptionL("If a player gets stuck in a loop (starting one episode after another at full speed - a known Emby for iOS bug with a corrupted play queue), the server sends it a \"Stop\" to break the loop. Doesn't touch normal playback. Recommended.")]
-        public bool BreakRunawayLoops { get; set; } = true;
-
-        // ─────────────────────────────  Detection engine  ─────────────────────────────
-
-        [DisplayNameL("Fast scan")]
-        [DescriptionL("Keyframe-only analysis: ~9x faster, within about 2 s (always lands inside the credits, never early). Recommended.")]
-        public bool FastKeyframeScan { get; set; } = true;
-
-        [DisplayNameL("Audio-fingerprint fallback")]
-        [DescriptionL("For series (e.g. anime) whose credits roll over content with no fade to black: finds the recurring end-theme across episodes and marks the whole series. Recommended.")]
-        public bool EnableFingerprintFallback { get; set; } = true;
+        // ─────────────────────────────  Scanning  ─────────────────────────────
 
         [DisplayNameL("Re-scan already-marked items")]
-        [DescriptionL("Re-analyse items that already have a marker. Only needed if you changed the advanced settings below.")]
+        [DescriptionL("Re-analyse items that already have a marker (e.g. after updating the plugin). Turn it off again afterwards.")]
         public bool Redetect { get; set; } = false;
 
         [DisplayNameL("Analyse new episodes on the fly")]
         [DescriptionL("When an episode is added, analyse it within minutes instead of waiting for the nightly task. If the series already has a consensus it's applied instantly, no ffmpeg. Off by default.")]
         public bool AnalyzeNewEpisodes { get; set; } = false;
 
-        [DisplayNameL("Advanced · Delay before analysing new items (minutes)")]
-        [DescriptionL("How long to wait after an episode is added before analysing it, so a full-season import settles first.")]
-        public int NewEpisodeDelayMinutes { get; set; } = 20;
+        // The detection itself has no knobs: its values were measured on ~1,000 real episodes.
 
-        // ─────────────────────────────  Advanced  ─────────────────────────────
-        // The defaults work well; only touch these if detection misses on your content.
-
-        [DisplayNameL("Advanced · Minimum black block (seconds)")]
-        [DescriptionL("Shortest black-frame block that counts as the start of the credits.")]
-        public double MinBlackSeconds { get; set; } = 3.0;
-
-        [DisplayNameL("Advanced · Search window start (% of runtime)")]
-        [DescriptionL("Ignore black blocks that start before this point of the total runtime.")]
-        public int EarliestCreditsPercent { get; set; } = 82;
-
-        [DisplayNameL("Advanced · Search window end (% of runtime)")]
-        [DescriptionL("Ignore black blocks that start after this point.")]
-        public int LatestCreditsPercent { get; set; } = 99;
-
-        [DisplayNameL("Advanced · Tail to analyse (% of file)")]
-        [DescriptionL("Only analyse the last N% of the file, for speed.")]
-        public int AnalyzeTailPercent { get; set; } = 20;
-
-        [DisplayNameL("Advanced · Fingerprint: tail compared (%)")]
-        [DescriptionL("How much of each episode's tail is compared when looking for the recurring theme.")]
-        public int FingerprintTailPercent { get; set; } = 30;
-
-        [DisplayNameL("Advanced · Fingerprint: minimum match (seconds)")]
-        [DescriptionL("Minimum length of shared audio to accept it as the end-theme.")]
-        public int FingerprintMinRunSeconds { get; set; } = 20;
-
-        [DisplayNameL("Advanced · Fixed-percentage fallback")]
-        [DescriptionL("If neither black analysis nor fingerprinting find anything, mark at a fixed % of the runtime. Rough; off by default.")]
-        public bool HeuristicFallback { get; set; } = false;
-
-        [DisplayNameL("Advanced · Fixed percentage")]
-        [DescriptionL("The point (% of runtime) used by the setting above.")]
-        public int HeuristicPercent { get; set; } = 95;
-
-        [DisplayNameL("Advanced · Max items per run")]
-        [DescriptionL("0 = unlimited. Useful to spread a big first scan over several nights.")]
-        public int MaxItemsPerRun { get; set; } = 0;
-
-        [DisplayNameL("Advanced · Max hours per run")]
+        [DisplayNameL("Max hours per run")]
         [DescriptionL("Stop the task after this many hours and resume next run (on top of Emby's own cap). 0 = unlimited.")]
         public double MaxRunHours { get; set; } = 10;
 
-        [DisplayNameL("Advanced · ffmpeg timeout per file (seconds)")]
-        [DescriptionL("Abort a file's analysis if ffmpeg takes longer than this.")]
-        public int FfmpegTimeoutSeconds { get; set; } = 900;
     }
 }

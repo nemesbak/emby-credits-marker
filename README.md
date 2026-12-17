@@ -156,13 +156,13 @@ Emby 4.9 has no third-party plugin catalog, so:
 | Visible chapter on the seek bar / Marca visible | on | |
 | **Auto-skip credits / Saltar automáticamente** | **off** | server sends "next episode" at the credits point |
 | Auto-skip users / Usuarios | *(everyone)* | CSV of usernames |
-| Break client playback loops / Cortar bucles | on | send `Stop` to a client stuck auto-advancing |
-| Grace before skipping / Margen | 0 s | wait N s into the credits before skipping |
-| Analyse new episodes on the fly / Analizar nuevos | off | mark a new episode within minutes instead of waiting for the nightly run |
-| Fast scan / Análisis rápido | on | ~9× faster, keyframe-only |
-| Audio-fingerprint fallback / Huella de audio | on | for credits-over-content |
+| Auto-skip notice / Aviso | | optional on-screen message when skipping |
+| Analyse new episodes on the fly / Analizar nuevos | off | mark a new episode ~20 min after it arrives instead of waiting for the nightly run |
 | Re-scan marked items / Volver a analizar | off | |
-| *Advanced / Avanzado* | | detection tuning — the defaults are fine |
+| Max hours per run / Máx. horas por pasada | | stop the nightly task after N hours; it resumes next night |
+
+Detection thresholds are fixed (tuned on ~1,000 episodes); there is nothing to tune.
+Skip-loop protection is always on.
 
 ## Build
 

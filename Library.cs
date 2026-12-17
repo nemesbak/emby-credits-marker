@@ -41,19 +41,7 @@ namespace Emby.CreditsMarker
 
         public static double Runtime(BaseItem item) => (item.RunTimeTicks ?? 0) / (double)TicksPerSecond;
 
-        public static Core.Settings ToSettings(PluginOptions o) => new Core.Settings
-        {
-            FastKeyframeScan = o.FastKeyframeScan,
-            MinBlackSeconds = o.MinBlackSeconds > 0 ? o.MinBlackSeconds : 1.0,
-            EarliestFraction = Core.Settings.Clamp(o.EarliestCreditsPercent, 50, 98) / 100.0,
-            LatestFraction = Core.Settings.Clamp(o.LatestCreditsPercent, 60, 100) / 100.0,
-            TailFraction = Core.Settings.Clamp(o.AnalyzeTailPercent, 5, 60) / 100.0,
-            Fingerprint = o.EnableFingerprintFallback,
-            FingerprintTailFraction = Core.Settings.Clamp(o.FingerprintTailPercent, 10, 45) / 100.0,
-            FingerprintMinRunSeconds = Math.Max(8, o.FingerprintMinRunSeconds),
-            FixedFallbackFraction = o.HeuristicFallback ? Core.Settings.Clamp(o.HeuristicPercent, 60, 99) / 100.0 : (double?)null,
-            TimeoutSeconds = Math.Max(60, o.FfmpegTimeoutSeconds)
-        };
+        public static Core.Settings ToSettings(PluginOptions o) => new Core.Settings();   // measured defaults, nothing to tune
 
         public static string Describe(BaseItem item)
         {

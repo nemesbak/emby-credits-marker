@@ -19,7 +19,7 @@ namespace Emby.CreditsMarker.Core
     public sealed class Found
     {
         public double Seconds;
-        public string How;          // chapter | series | fingerprint(-series) | black(-series) | fixed
+        public string How;          // chapter | series | fingerprint(-series) | black(-series)
     }
 
     /// <summary>
@@ -181,7 +181,6 @@ namespace Emby.CreditsMarker.Core
             catch (Exception ex) { _log($"ffmpeg failed on '{v.Path}': {ex.Message}"); }
 
             if (sec.HasValue) return new Found { Seconds = sec.Value, How = "black" };
-            if (_s.FixedFallbackFraction.HasValue) return new Found { Seconds = v.Runtime * _s.FixedFallbackFraction.Value, How = "fixed" };
             return null;
         }
     }

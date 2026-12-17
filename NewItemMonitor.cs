@@ -69,7 +69,7 @@ namespace Emby.CreditsMarker
                 var o = Plugin.Instance?.GetConfiguredOptions() ?? new PluginOptions();
                 if (!o.AnalyzeNewEpisodes || !o.ProcessEpisodes) { _pending.Clear(); return; }
 
-                var cutoff = DateTime.UtcNow.AddMinutes(-Math.Max(2, o.NewEpisodeDelayMinutes));
+                var cutoff = DateTime.UtcNow.AddMinutes(-20);
                 var due = _pending.Where(kv => kv.Value <= cutoff).OrderBy(kv => kv.Value).Take(MaxPerTick).Select(kv => kv.Key).ToList();
                 if (due.Count == 0) return;
 

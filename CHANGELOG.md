@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.19.0.0 — 2026-12-17
+- **Settings cut from 26 to 11.** Tuning knobs (thresholds, tail lengths, timeouts,
+  fallbacks) are gone: the values proven on ~1,000 episodes are now fixed. What is
+  left: what to process, auto-skip, re-detect, new episodes and max hours per run.
+- The fixed-percentage fallback was removed: a series with no reliable signal is
+  left unmarked rather than guessed.
+- The guard against skip loops is always on.
+
 ## 1.18.0.0 — 2026-12-17
 - **Credits are measured in seconds before the end, not as a percentage.** Within a
   series the credits last almost the same time every episode (~3 s spread on 90

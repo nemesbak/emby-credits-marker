@@ -85,7 +85,6 @@ namespace Emby.CreditsMarker
                 {
                     ct.ThrowIfCancellationRequested();
                     if (o.MaxRunHours > 0 && clock.Elapsed.TotalHours >= o.MaxRunHours) { outcome = "stopped at the time cap"; break; }
-                    if (o.MaxItemsPerRun > 0 && stats.Analysed >= o.MaxItemsPerRun) { outcome = "stopped at the per-run item cap"; break; }
 
                     try { Process(unit, detector, attempts, o, stats, ct); }
                     catch (OperationCanceledException) { throw; }
