@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.17.0.0 — 2026-12-17
+- **Fix: the scheduled task never saved most episodes.** It analysed the whole
+  library before writing any episode marker, so on a big library interrupted by a
+  daily restart it never finished (only ~7% of episodes got marked). It now
+  processes and saves one series/movie at a time.
+- A series whose marked episodes agree on one point marks the rest there with no
+  `ffmpeg` at all.
+- Items where nothing was found are remembered and retried after 30 days instead
+  of being re-analysed every night.
+- Code split into a dependency-free detection core (`Core/`) plus the Emby glue;
+  `tools/probe` runs the same core against real files for testing.
+
 ## 1.16.0.0 — 2026-09-02
 - The auto-skip notice now has a title line: **"End credits"** (localised) as the
   header and **"Skipping credits"** as the body, shown for 4 s. Clients that

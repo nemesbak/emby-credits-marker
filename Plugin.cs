@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using MediaBrowser.Common;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Plugins;
@@ -22,6 +23,9 @@ namespace Emby.CreditsMarker
     {
         public static Plugin Instance { get; private set; }
 
+        /// <summary>Folder for the plugin's own small files. May be null.</summary>
+        public string DataFolder { get; private set; }
+
         public Plugin(IApplicationHost applicationHost) : base(applicationHost)
         {
             Instance = this;
@@ -39,6 +43,10 @@ namespace Emby.CreditsMarker
             {
                 // non-fatal: without it the form just stays English
             }
+
+            // where the "already tried" list lives (next to the plugin's settings)
+            try { DataFolder = applicationHost.Resolve<IApplicationPaths>()?.PluginConfigurationsPath; }
+            catch { /* non-fatal: hopeless files just get retried every night */ }
 
             // The auto-skip notice is pushed to a player outside any request, so there's
             // no per-client language to read - fall back to the server's UI language.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,441 +10,163 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
-using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Tasks;
 
 namespace Emby.CreditsMarker
 {
+    /// <summary>
+    /// The nightly task. Goes through the library one series (or movie) at a time and SAVES as it
+    /// goes, so an interrupted run (server restart, time cap) keeps everything it did; the next run
+    /// simply skips what already has a marker. The detection itself is <see cref="Core.Detector"/>.
+    /// </summary>
     public class DetectCreditsTask : IScheduledTask, IConfigurableScheduledTask
     {
-        private const long TicksPerSecond = 10_000_000L;
-
-        private readonly ILibraryManager _libraryManager;
-        private readonly IItemRepository _itemRepository;
-        private readonly IFfmpegManager _ffmpegManager;
+        private readonly ILibraryManager _libraries;
+        private readonly IFfmpegManager _ffmpeg;
         private readonly ILogger _log;
         private readonly MarkerWriter _markers;
 
-        public DetectCreditsTask(
-            ILibraryManager libraryManager,
-            IItemRepository itemRepository,
-            IFfmpegManager ffmpegManager,
-            ILogManager logManager)
+        public DetectCreditsTask(ILibraryManager libraries, IItemRepository repo, IFfmpegManager ffmpeg, ILogManager logs)
         {
-            _libraryManager = libraryManager;
-            _itemRepository = itemRepository;
-            _ffmpegManager = ffmpegManager;
-            _log = logManager.GetLogger("CreditsMarker");
-            _markers = new MarkerWriter(_itemRepository, _log);
+            _libraries = libraries;
+            _ffmpeg = ffmpeg;
+            _log = logs.GetLogger("CreditsMarker");
+            _markers = new MarkerWriter(repo, _log);
         }
 
         public string Name => "Detect end credits";
         public string Key => "DetectEndCredits";
         public string Description => "Analyses video files for the start of the end credits and stores a CreditsStart marker.";
         public string Category => "Library";
-
         public bool IsHidden => false;
         public bool IsEnabled => true;
         public bool IsLogged => true;
 
-        public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
+        public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
         {
-            return new[]
-            {
-                new TaskTriggerInfo
-                {
-                    Type = TaskTriggerInfo.TriggerDaily,
-                    TimeOfDayTicks = TimeSpan.FromHours(3).Ticks
-                }
-            };
-        }
+            new TaskTriggerInfo { Type = TaskTriggerInfo.TriggerDaily, TimeOfDayTicks = TimeSpan.FromHours(3).Ticks }
+        };
 
-        public Task Execute(CancellationToken cancellationToken, IProgress<double> progress)
+        public Task Execute(CancellationToken ct, IProgress<double> progress) => Task.Run(() => Run(ct, progress), ct);
+
+        private void Run(CancellationToken ct, IProgress<double> progress)
         {
-            return Task.Run(() => Run(cancellationToken, progress), cancellationToken);
-        }
+            var o = Plugin.Instance?.GetConfiguredOptions() ?? new PluginOptions();
+            var types = new List<string>();
+            if (o.ProcessEpisodes) types.Add("Episode");
+            if (o.ProcessMovies) types.Add("Movie");
+            if (types.Count == 0) { progress.Report(100); return; }
 
-        private void Run(CancellationToken cancellationToken, IProgress<double> progress)
-        {
-            var options = Plugin.Instance?.GetConfiguredOptions() ?? new PluginOptions();
-            var runClock = System.Diagnostics.Stopwatch.StartNew();
-            double maxHours = Math.Max(0, options.MaxRunHours);
-            bool OutOfTime() => maxHours > 0 && runClock.Elapsed.TotalHours >= maxHours;
-            string outcome = "completed";
-
-            var includeTypes = new List<string>();
-            if (options.ProcessEpisodes) includeTypes.Add("Episode");
-            if (options.ProcessMovies) includeTypes.Add("Movie");
-            if (includeTypes.Count == 0)
-            {
-                _log.Info("CreditsMarker: nothing enabled (episodes/movies both off).");
-                progress.Report(100);
-                return;
-            }
-
-            var allowedLibraries = (options.LibraryNames ?? string.Empty)
-                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => s.Trim())
-                .Where(s => s.Length > 0)
-                .ToList();
-
-            var query = new InternalItemsQuery
+            var allowed = Library.AllowedPaths(_libraries, o.LibraryNames, _log);
+            var videos = _libraries.GetItemList(new InternalItemsQuery
             {
                 Recursive = true,
-                IncludeItemTypes = includeTypes.ToArray(),
+                IncludeItemTypes = types.ToArray(),
                 MediaTypes = new[] { "Video" }
-            };
+            }).Where(i => Library.Analysable(i, allowed)).ToList();
 
-            BaseItem[] items;
+            // one unit of work = one movie, or all the episodes of one series
+            var units = videos.Where(v => !(v is Episode)).Select(v => new List<BaseItem> { v })
+                .Concat(videos.OfType<Episode>().GroupBy(e => e.SeriesId != 0 ? "id:" + e.SeriesId : "name:" + e.SeriesName)
+                              .Select(g => g.Cast<BaseItem>().ToList()))
+                .ToList();
+            _log.Info("CreditsMarker: {0} video(s) in {1} series/movies to check.", videos.Count, units.Count);
+
+            var detector = new Core.Detector(_ffmpeg.FfmpegConfiguration.EncoderPath, Library.ToSettings(o), msg => _log.Info("CreditsMarker: " + msg));
+            var attempts = new Attempts(Plugin.Instance?.DataFolder);
+            var clock = Stopwatch.StartNew();
+            var stats = new Stats();
+            string outcome = "completed";
+
             try
             {
-                items = _libraryManager.GetItemList(query);
+                foreach (var unit in units)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (o.MaxRunHours > 0 && clock.Elapsed.TotalHours >= o.MaxRunHours) { outcome = "stopped at the time cap"; break; }
+                    if (o.MaxItemsPerRun > 0 && stats.Analysed >= o.MaxItemsPerRun) { outcome = "stopped at the per-run item cap"; break; }
+
+                    try { Process(unit, detector, attempts, o, stats, ct); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { _log.ErrorException("CreditsMarker: failed on '{0}'", ex, Library.Describe(unit[0])); }
+
+                    stats.Checked += unit.Count;
+                    progress.Report(100.0 * stats.Checked / Math.Max(1, videos.Count));
+                }
             }
-            catch (Exception ex)
+            catch (OperationCanceledException) { outcome = "cancelled"; throw; }
+            finally
             {
-                _log.ErrorException("CreditsMarker: failed to query library", ex);
-                progress.Report(100);
-                return;
+                attempts.Save();
+                _log.Info("CreditsMarker: {0}. checked={1} already-marked={2} newly-marked={3} nothing-found={4} skipped-recently-tried={5} in {6:0.0} h",
+                    outcome, stats.Checked, stats.HadMarker, stats.Marked, stats.NotFound, stats.SkippedTried, clock.Elapsed.TotalHours);
+                ScanStats.Record(outcome, stats.Checked, stats.HadMarker + stats.Marked);
             }
-
-            // resolve allowed library names -> their on-disk locations (path-prefix match is
-            // robust across mixed libraries where CollectionFolders can be unreliable)
-            var allowedPaths = new List<string>();
-            if (allowedLibraries.Count > 0)
-            {
-                try
-                {
-                    foreach (var vf in _libraryManager.GetVirtualFolders())
-                    {
-                        if (vf.Locations == null) continue;
-                        if (allowedLibraries.Any(a => string.Equals(a, vf.Name, StringComparison.OrdinalIgnoreCase)))
-                            allowedPaths.AddRange(vf.Locations.Where(l => !string.IsNullOrEmpty(l)));
-                    }
-                }
-                catch (Exception ex) { _log.ErrorException("CreditsMarker: could not resolve library names", ex); }
-                _log.Info("CreditsMarker: library filter -> {0}", string.Join(", ", allowedPaths));
-            }
-
-            var candidates = items
-                .Where(i => i != null
-                            && !i.IsVirtualItem
-                            && i.IsFileProtocol
-                            && !string.IsNullOrEmpty(i.Path)
-                            && i.RunTimeTicks.HasValue
-                            && i.RunTimeTicks.Value > 60L * TicksPerSecond)
-                .Where(i => allowedPaths.Count == 0
-                            || allowedPaths.Any(p => i.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            _log.Info("CreditsMarker: {0} item(s) to check.", candidates.Count);
-            if (candidates.Count == 0)
-            {
-                progress.Report(100);
-                return;
-            }
-
-            var ffmpeg = GetFfmpegPath();
-            var detector = new CreditsDetector(ffmpeg, _log);
-            int done = 0, blackMarked = 0, nativeMarked = 0, skipped = 0, failed = 0, analysed = 0;
-            int maxAnalyse = options.MaxItemsPerRun;
-
-            // pass 1: chapters are read ONCE per item, then reused for the "already marked?"
-            // check, the embedded-chapter check and the write. Movies are saved immediately;
-            // episodes are collected so we can reconcile each series as a whole afterwards.
-            var epResults = new List<EpResult>();
-
-            foreach (var item in candidates)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (OutOfTime())
-                {
-                    _log.Info("CreditsMarker: hit the {0}h run cap after {1} item(s) - stopping, the rest resumes next run.",
-                        maxHours, done);
-                    outcome = "stopped at the time cap";
-                    break;
-                }
-                done++;
-                progress.Report(done * 80.0 / candidates.Count);
-                try
-                {
-                    var ep = item as Episode;
-                    var chapters = _itemRepository.GetChapters(item);   // the only DB read for this item
-
-                    if (!options.Redetect && _markers.HasCreditsMarker(item, chapters)) { skipped++; continue; }
-
-                    double? native = _markers.NativeCreditsSeconds(item, chapters);
-                    if (native.HasValue)
-                    {
-                        // embedded chapter -> free, doesn't count toward the per-run analysis cap
-                        _markers.SaveMarker(item, native.Value, ep != null,
-                            ep != null && options.AlsoVisibleChapterOnEpisodes, chapters);
-                        nativeMarked++;
-                        _log.Info("CreditsMarker: '{0}' -> {1} (embedded chapter, no analysis).",
-                            DisplayName(item), FormatTime(native.Value));
-                        continue;
-                    }
-
-                    double rt = item.RunTimeTicks.Value / (double)TicksPerSecond;
-                    var result = detector.Detect(item.Path, rt, options, cancellationToken);
-
-                    if (ep == null) // movie
-                    {
-                        if (result.Source != "none")
-                        {
-                            _markers.SaveMarker(item, result.CreditsStartSeconds, false, false, chapters);
-                            blackMarked++;
-                            _log.Info("CreditsMarker: '{0}' -> Chapter at {1} ({2})",
-                                DisplayName(item), FormatTime(result.CreditsStartSeconds), result.Detail);
-                        }
-                    }
-                    else
-                    {
-                        epResults.Add(new EpResult
-                        {
-                            Ep = ep,
-                            Runtime = rt,
-                            BlackSec = result.Source == "none" ? (double?)null : result.CreditsStartSeconds
-                        });
-                    }
-                    if (maxAnalyse > 0 && ++analysed >= maxAnalyse) { _log.Info("CreditsMarker: reached the {0}-item cap for this run.", maxAnalyse); outcome = "stopped at the per-run item cap"; break; }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    failed++;
-                    _log.ErrorException("CreditsMarker: error processing '{0}'", ex, DisplayName(item));
-                }
-            }
-
-            // pass 2: reconcile each series. Where black detection is consistent, use it (and
-            // pull outliers onto the consensus). Where it isn't, hand the series to fingerprinting.
-            int epMarked = 0, fpMarked = 0;
-            var fpCandidates = new List<List<EpResult>>();
-
-            foreach (var g in epResults.GroupBy(r => r.Ep.SeriesId != 0
-                                                    ? "id:" + r.Ep.SeriesId.ToString(CultureInfo.InvariantCulture)
-                                                    : "name:" + (r.Ep.SeriesName ?? "?")))
-            {
-                var eps = g.ToList();
-                var fracs = eps.Where(e => e.BlackSec.HasValue)
-                               .Select(e => e.BlackSec.Value / e.Runtime).OrderBy(f => f).ToList();
-                string name = eps[0].Ep.SeriesName ?? ("series " + g.Key);
-
-                if (eps.Count >= 4 && fracs.Count >= 2)
-                {
-                    var cl = DensestCluster(fracs, 0.03);
-                    if (cl.Count >= Math.Max(2, (int)Math.Ceiling(eps.Count * 0.55)))
-                    {
-                        double med = cl[cl.Count / 2];
-                        int fixedUp = 0;
-                        foreach (var e in eps)
-                        {
-                            double f = e.BlackSec.HasValue ? e.BlackSec.Value / e.Runtime : -1;
-                            double use = (f >= cl[0] - 1e-9 && f <= cl[cl.Count - 1] + 1e-9) ? f : med;
-                            if (!e.BlackSec.HasValue || Math.Abs(f - use) > 1e-6) fixedUp++;
-                            _markers.SaveMarker(e.Ep, e.Runtime * use, true, options.AlsoVisibleChapterOnEpisodes);
-                            epMarked++;
-                        }
-                        _log.Info("CreditsMarker: '{0}' -> black detection consistent at ~{1:0.0}% ({2} eps, {3} snapped to consensus).",
-                            name, 100 * med, eps.Count, fixedUp);
-                        continue;
-                    }
-                }
-
-                // black detection unreliable for this series
-                if (options.EnableFingerprintFallback && eps.Count >= 3)
-                {
-                    fpCandidates.Add(eps);
-                }
-                else
-                {
-                    // small series or fingerprint disabled: keep whatever black detection gave
-                    foreach (var e in eps.Where(e => e.BlackSec.HasValue))
-                    {
-                        _markers.SaveMarker(e.Ep, e.BlackSec.Value, true, options.AlsoVisibleChapterOnEpisodes);
-                        epMarked++;
-                    }
-                }
-            }
-
-            if (fpCandidates.Count > 0 && !OutOfTime())
-            {
-                try
-                {
-                    fpMarked = FingerprintPass(fpCandidates, options, ffmpeg, cancellationToken, progress);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { _log.ErrorException("CreditsMarker: fingerprint pass failed", ex); }
-            }
-
-            _log.Info("CreditsMarker: done. native-marked={0} black-marked={1} episode-marked={2} fingerprint-marked={3} already-had-one={4} failed={5}",
-                nativeMarked, blackMarked, epMarked, fpMarked, skipped, failed);
-            ScanStats.Record(outcome, done, skipped + nativeMarked + blackMarked + epMarked + fpMarked);
             progress.Report(100);
         }
 
-        /// <summary>
-        /// For series where black detection is unreliable (credits over content, e.g. anime),
-        /// fingerprint the tail of a few episodes, find the recurring end-theme, and apply its
-        /// start position (as a % of runtime) to EVERY episode of that series.
-        /// </summary>
-        private int FingerprintPass(List<List<EpResult>> series, PluginOptions options, string ffmpeg,
-            CancellationToken ct, IProgress<double> progress)
+        private void Process(List<BaseItem> unit, Core.Detector detector, Attempts attempts, PluginOptions o, Stats stats, CancellationToken ct)
         {
-            var fp = new OutroFingerprint(ffmpeg, _log);
-            if (!fp.ChromaprintAvailable(ct))
+            var saved = new List<double>();                     // the series' existing markers, as fractions
+            var todo = new List<(Core.Video Video, BaseItem Item, IReadOnlyList<MediaBrowser.Model.Entities.ChapterInfo> Chapters)>();
+
+            foreach (var item in unit)
             {
-                _log.Info("CreditsMarker: {0} series need fingerprinting but chromaprint isn't available.", series.Count);
-                return 0;
+                var chapters = _markers.Chapters(item);         // the only DB read per item
+                var existing = MarkerWriter.Existing(item, chapters);
+                if (existing.HasValue && !o.Redetect)
+                {
+                    stats.HadMarker++;
+                    saved.Add(existing.Value / Library.Runtime(item));
+                    continue;
+                }
+                if (!o.Redetect && attempts.TriedRecently(item.InternalId)) { stats.SkippedTried++; continue; }
+
+                var ep = item as Episode;
+                todo.Add((new Core.Video
+                {
+                    Path = item.Path,
+                    Runtime = Library.Runtime(item),
+                    Embedded = MarkerWriter.Embedded(item, chapters),
+                    Season = ep?.ParentIndexNumber ?? 0,
+                    Episode = ep?.IndexNumber ?? 0
+                }, item, chapters));
+            }
+            if (todo.Count == 0) return;
+            stats.Analysed += todo.Count;
+
+            Dictionary<Core.Video, Core.Found> found;
+            if (todo[0].Item is Episode ep0)
+                found = detector.Series(ep0.SeriesName ?? "?", todo.Select(t => t.Video).ToList(), saved, ct);
+            else
+            {
+                found = new Dictionary<Core.Video, Core.Found>();
+                var f = detector.Movie(todo[0].Video, ct);
+                if (f != null) found[todo[0].Video] = f;
             }
 
-            _log.Info("CreditsMarker: fingerprint pass over {0} series ({1} episodes).",
-                series.Count, series.Sum(s => s.Count));
-
-            int tailPct = Math.Min(45, Math.Max(10, options.FingerprintTailPercent));
-            int minRunSec = Math.Max(8, options.FingerprintMinRunSeconds);
-            int timeout = Math.Max(120, options.FfmpegTimeoutSeconds);
-            int total = series.Count, seriesDone = 0, markedTotal = 0;
-
-            foreach (var group in series)
+            foreach (var t in todo)
             {
-                ct.ThrowIfCancellationRequested();
-                var eps = group.OrderBy(e => e.Ep.ParentIndexNumber ?? 0).ThenBy(e => e.Ep.IndexNumber ?? 0)
-                               .Select(e => e.Ep).ToList();
-                var refs = eps.Take(3).ToList();
-                var seriesName = refs[0].SeriesName ?? ("series " + (refs[0].SeriesId));
-
-                // fingerprint the tail of the reference episodes.
-                // fps is derived from the actual frame count, not assumed.
-                var prints = new List<FpRef>();
-                foreach (var ep in refs)
+                if (found.TryGetValue(t.Video, out var f))
                 {
-                    try
-                    {
-                        double rt = ep.RunTimeTicks.Value / (double)TicksPerSecond;
-                        double tailStart = rt * (100 - tailPct) / 100.0;
-                        double dur = rt - tailStart;
-                        var pr = fp.Fingerprint(ep.Path, tailStart, dur + 5, timeout, ct);
-                        // ffmpeg stops at EOF, so the fingerprint covers ~dur seconds, not dur+5.
-                        if (pr.Length > 200)
-                            prints.Add(new FpRef { Ep = ep, Fp = pr, TailStart = tailStart, Runtime = rt, Fps = pr.Length / Math.Max(1.0, dur) });
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex) { _log.Debug("CreditsMarker: fp extract failed for '{0}': {1}", DisplayName(ep), ex.Message); }
+                    _markers.Save(t.Item, f.Seconds, o.AlsoVisibleChapterOnEpisodes, t.Chapters);
+                    attempts.Succeeded(t.Item.InternalId);
+                    stats.Marked++;
+                    if (!(t.Item is Episode))
+                        _log.Info("CreditsMarker: '{0}' -> {1} ({2}).", Library.Describe(t.Item), Library.Time(f.Seconds), f.How);
                 }
-
-                if (prints.Count < 2)
+                else
                 {
-                    _log.Info("CreditsMarker: '{0}' - could not fingerprint enough episodes ({1}).", seriesName, prints.Count);
-                    seriesDone++; progress.Report(90 + seriesDone * 10.0 / total); continue;
+                    attempts.Failed(t.Item.InternalId);
+                    stats.NotFound++;
                 }
-                _log.Debug("CreditsMarker: '{0}' fingerprinted {1} refs, {2} frames each.",
-                    seriesName, prints.Count, prints[0].Fp.Length);
-
-                // pairwise: collect outro-start as a fraction of runtime
-                var fractions = new List<double>();
-                for (int i = 0; i < prints.Count; i++)
-                for (int j = i + 1; j < prints.Count; j++)
-                {
-                    var m = OutroFingerprint.LongestCommonRun(prints[i].Fp, prints[j].Fp, 3);
-                    if (m.Length / prints[i].Fps < minRunSec) continue;
-                    double ai = prints[i].TailStart + m.OffsetA / prints[i].Fps;
-                    double aj = prints[j].TailStart + m.OffsetB / prints[j].Fps;
-                    fractions.Add(ai / prints[i].Runtime);
-                    fractions.Add(aj / prints[j].Runtime);
-                }
-
-                fractions.Sort();
-                if (fractions.Count < 3)
-                {
-                    _log.Info("CreditsMarker: '{0}' - no recurring outro found ({1}).",
-                        seriesName, string.Join(",", fractions.Select(f => f.ToString("0.00"))));
-                    seriesDone++; progress.Report(90 + seriesDone * 10.0 / total); continue;
-                }
-
-                // consensus = the densest cluster of measurements within a +/-2.5% window.
-                // (a single pair can match a shared BGM segment rather than the ED; the majority wins.)
-                var cluster = DensestCluster(fractions, 0.025);
-                double median = cluster.Count > 0 ? cluster[cluster.Count / 2] : 0;
-                if (cluster.Count < 3 || median < 0.78 || median > 0.995)
-                {
-                    _log.Info("CreditsMarker: '{0}' - outro measurements unreliable (cluster {1}/{2}, median {3:0.000}): {4}",
-                        seriesName, cluster.Count, fractions.Count, median,
-                        string.Join(" ", fractions.Select(f => f.ToString("0.00"))));
-                    seriesDone++; progress.Report(90 + seriesDone * 10.0 / total); continue;
-                }
-
-                // apply the median fraction to every unmarked episode of this series
-                int marked = 0;
-                foreach (var ep in eps)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    try
-                    {
-                        double rt = ep.RunTimeTicks.Value / (double)TicksPerSecond;
-                        double creditsSec = rt * median;
-                        _markers.SaveMarker(ep, creditsSec, true, options.AlsoVisibleChapterOnEpisodes);
-                        marked++;
-                    }
-                    catch (Exception ex) { _log.Debug("CreditsMarker: fp save failed for '{0}': {1}", DisplayName(ep), ex.Message); }
-                }
-                markedTotal += marked;
-                _log.Info("CreditsMarker: '{0}' -> outro at {1:0.0}% of runtime (fingerprint, {2} refs) -> {3} episode(s).",
-                    seriesName, 100 * median, prints.Count, marked);
-
-                seriesDone++;
-                progress.Report(90 + seriesDone * 10.0 / total);
             }
-
-            return markedTotal;
         }
 
-        /// <summary>Largest subset of sorted values that fits inside a window of the given width.</summary>
-        internal static List<double> DensestCluster(List<double> sorted, double window)
+        private sealed class Stats
         {
-            int bestStart = 0, bestLen = 0;
-            for (int i = 0; i < sorted.Count; i++)
-            {
-                int j = i;
-                while (j < sorted.Count && sorted[j] - sorted[i] <= window) j++;
-                if (j - i > bestLen) { bestLen = j - i; bestStart = i; }
-            }
-            return sorted.GetRange(bestStart, bestLen);
-        }
-
-        private class EpResult
-        {
-            public Episode Ep;
-            public double Runtime;
-            public double? BlackSec;
-        }
-
-        private class FpRef
-        {
-            public Episode Ep;
-            public uint[] Fp;
-            public double TailStart;
-            public double Runtime;
-            public double Fps;
-        }
-
-        private string GetFfmpegPath() => _ffmpegManager.FfmpegConfiguration.EncoderPath;
-
-        private static string DisplayName(BaseItem item)
-        {
-            var ep = item as Episode;
-            if (ep != null && !string.IsNullOrEmpty(ep.SeriesName))
-            {
-                return ep.SeriesName + " - " + item.Name;
-            }
-            return item.Name;
-        }
-
-        private static string FormatTime(double seconds)
-        {
-            var t = TimeSpan.FromSeconds(seconds);
-            return string.Format(CultureInfo.InvariantCulture, "{0:0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds);
+            public int Checked, HadMarker, Marked, NotFound, SkippedTried, Analysed;
         }
     }
 }

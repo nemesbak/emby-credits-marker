@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using Emby.CreditsMarker;
+using Emby.CreditsMarker.Core;
 using Xunit;
 
 public class LooksLikeEndCreditsTests
@@ -23,7 +24,7 @@ public class LooksLikeEndCreditsTests
     [InlineData("ED")]
     [InlineData("ED 01 - \"Heroes\" by Brian The Sun")]
     public void Accepts_real_credits_labels(string name)
-        => Assert.True(MarkerWriter.LooksLikeEndCredits(name));
+        => Assert.True(ChapterNames.LooksLikeEndCredits(name));
 
     [Theory]
     [InlineData("Opening Credits")]
@@ -39,7 +40,7 @@ public class LooksLikeEndCreditsTests
     [InlineData("")]
     [InlineData(null)]
     public void Rejects_non_credits_names(string name)
-        => Assert.False(MarkerWriter.LooksLikeEndCredits(name));
+        => Assert.False(ChapterNames.LooksLikeEndCredits(name));
 }
 
 public class DensestClusterTests
@@ -49,7 +50,7 @@ public class DensestClusterTests
     {
         var xs = new List<double> { 0.10, 0.95, 0.96, 0.965, 0.97, 0.50 };
         xs.Sort();
-        var cl = DetectCreditsTask.DensestCluster(xs, 0.03);
+        var cl = Consensus.DensestCluster(xs, 0.03);
         Assert.Equal(4, cl.Count);
         Assert.All(cl, v => Assert.InRange(v, 0.95, 0.97));
     }
@@ -58,7 +59,7 @@ public class DensestClusterTests
     public void Single_element_when_all_spread_out()
     {
         var xs = new List<double> { 0.1, 0.5, 0.9 };
-        Assert.Single(DetectCreditsTask.DensestCluster(xs, 0.03));
+        Assert.Single(Consensus.DensestCluster(xs, 0.03));
     }
 }
 
@@ -70,13 +71,9 @@ public class LongestCommonRunTests
         // b == a shifted right by 3, with a matching 10-frame run in the middle
         var a = new uint[] { 1, 2, 3, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 9, 8 };
         var b = new uint[] { 7, 7, 7, 1, 2, 3, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109 };
-        var m = OutroFingerprint.LongestCommonRun(a, b, 0);
+        var m = Fingerprint.LongestCommonRun(a, b, 0);
         Assert.True(m.Length >= 10);
     }
-
-    [Fact]
-    public void FramesToSeconds_is_monotonic()
-        => Assert.True(OutroFingerprint.FramesToSeconds(100) < OutroFingerprint.FramesToSeconds(200));
 }
 
 public class LocalizationTests
@@ -188,5 +185,98 @@ public class LocalizedDescriptorTests
         {
             CultureInfo.CurrentUICulture = prevUi;
         }
+    }
+}
+
+public class ConsensusTests
+{
+    [Fact]
+    public void Black_results_agreeing_give_range_and_median()
+    {
+        var c = Consensus.OfBlackResults(new double?[] { 0.95, 0.96, 0.955, null, 0.50 });
+        Assert.NotNull(c);
+        Assert.InRange(c.Value.Median, 0.95, 0.96);
+    }
+
+    [Fact]
+    public void Black_results_need_four_episodes()
+        => Assert.Null(Consensus.OfBlackResults(new double?[] { 0.95, 0.95, 0.95 }));
+
+    [Fact]
+    public void Black_results_without_majority_are_rejected()
+        => Assert.Null(Consensus.OfBlackResults(new double?[] { 0.95, 0.96, null, null, null, 0.5 }));
+
+    [Fact]
+    public void Saved_markers_that_agree_are_reused()
+        => Assert.Equal(0.93, Consensus.OfSavedMarkers(new[] { 0.93, 0.931, 0.929, 0.80 }).Value, 3);
+
+    [Fact]
+    public void Saved_markers_too_early_are_not_reused()
+        => Assert.Null(Consensus.OfSavedMarkers(new[] { 0.6, 0.6, 0.6 }));
+}
+
+public class BlackFramesTests
+{
+    private static readonly Settings S = new Settings();
+
+    [Fact]
+    public void Parses_blackdetect_output_with_offset()
+    {
+        var b = BlackFrames.Parse("[blackdetect @ 0x1] black_start:10.5 black_end:14 black_duration:3.5\n", 100);
+        Assert.Single(b);
+        Assert.Equal(110.5, b[0].Start, 3);
+        Assert.Equal(114, b[0].End, 3);
+    }
+
+    [Fact]
+    public void Picks_longest_block_inside_window()
+    {
+        var at = BlackFrames.Pick(new[] { (900.0, 904.0), (950.0, 960.0), (700.0, 790.0) }, 1000, S);
+        Assert.Equal(950, at.Value, 3);
+    }
+
+    [Fact]
+    public void Ignores_short_or_early_blocks()
+        => Assert.Null(BlackFrames.Pick(new[] { (500.0, 600.0), (900.0, 901.0) }, 1000, S));
+}
+
+public class EmbeddedChapterTests
+{
+    private static KeyValuePair<string, double> C(string n, double s) => new KeyValuePair<string, double>(n, s);
+
+    [Fact]
+    public void Takes_earliest_credits_chapter_near_the_end()
+        => Assert.Equal(920, ChapterNames.EmbeddedCredits(new[] { C("Intro", 0), C("Credits", 920), C("Outro", 950) }, 1000).Value, 3);
+
+    [Fact]
+    public void Ignores_credits_chapter_in_the_middle()
+        => Assert.Null(ChapterNames.EmbeddedCredits(new[] { C("Credits", 300) }, 1000));
+
+    [Fact]
+    public void Clamps_chapter_past_the_end()
+        => Assert.Equal(985, ChapterNames.EmbeddedCredits(new[] { C("Credits", 1050) }, 1000).Value, 3);
+}
+
+public class DetectorTests
+{
+    // no ffmpeg needed: these paths never reach analysis
+    private static readonly Detector D = new Detector("/nonexistent/ffmpeg", new Settings());
+
+    [Fact]
+    public void Embedded_chapters_win()
+    {
+        var v = new Video { Path = "x", Runtime = 1000, Embedded = 940 };
+        var r = D.Series("s", new[] { v }, null, System.Threading.CancellationToken.None);
+        Assert.Equal("chapter", r[v].How);
+        Assert.Equal(940, r[v].Seconds, 3);
+    }
+
+    [Fact]
+    public void Series_consensus_is_reused_without_analysis()
+    {
+        var v = new Video { Path = "x", Runtime = 2000 };
+        var r = D.Series("s", new[] { v }, new[] { 0.95, 0.95, 0.951 }, System.Threading.CancellationToken.None);
+        Assert.Equal("series", r[v].How);
+        Assert.Equal(1900, r[v].Seconds, 0);
     }
 }

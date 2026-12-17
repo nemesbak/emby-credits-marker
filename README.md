@@ -39,16 +39,20 @@ Por orden de prioridad:
    `End Credits` / `Ending` / `Créditos`… en el propio `.mkv`. Si lo hay en la zona
    final (78–99 %), se usa esa posición tal cual — sin `ffmpeg`, y más preciso que
    cualquier análisis.
-2. **Corte a negro** (`ffmpeg blackdetect` sobre el último ~20 %): coge el bloque de
+2. **Lo que ya sabe la serie.** Si la mayoría de episodios ya marcados de la serie
+   coinciden en el mismo punto (± 1,5 %), el resto se marca ahí sin analizar nada.
+3. **Corte a negro** (`ffmpeg blackdetect` sobre el último ~20 %): coge el bloque de
    negro sostenido dentro de la ventana esperada. Los episodios se reconcilian **por
    serie**: si la detección es consistente en la serie, gana y arrastra los outliers.
 3. **Huella de audio** (reserva, para créditos sobre imagen — típico en anime): saca la
    huella `chromaprint` de la cola de varios episodios, busca la **sintonía final que se
    repite** y marca la serie entera en ese punto.
-4. Series donde nada funciona (p. ej. anime que cambia de *ending* entre arcos) se
+5. Series donde nada funciona (p. ej. anime que cambia de *ending* entre arcos) se
    quedan **sin marcar** — mejor eso que un marcador en el sitio equivocado.
 
-Un marcador ya existente se respeta; los capítulos y marcadores de intro del archivo
+La tarea guarda **cada serie o película en cuanto la termina**, así que un reinicio de
+Emby no hace perder el trabajo; lo que no se pudo marcar no se reanaliza hasta pasados
+30 días. Un marcador ya existente se respeta; los capítulos y marcadores de intro del archivo
 **nunca se tocan** (si al reconstruir la lista fuese a perderse alguno, el plugin
 aborta la escritura de ese ítem).
 
@@ -101,16 +105,20 @@ In priority order:
    `End Credits` / `Ending` / `Dub credits`… inside the `.mkv`. If one sits in the end
    zone (78–99%), its position is used as-is — no `ffmpeg`, and more accurate than any
    analysis.
-2. **Hard cut to black** (`ffmpeg blackdetect` over the last ~20%): pick the sustained
+2. **What the series already knows.** If most already-marked episodes of the series
+   agree on the same point (±1.5%), the rest are marked there without any analysis.
+3. **Hard cut to black** (`ffmpeg blackdetect` over the last ~20%): pick the sustained
    black block inside the expected window. Episodes are reconciled **per series**: where
    detection agrees across the series it wins and pulls stray episodes onto the consensus.
 3. **Audio fingerprint** (fallback, for credits over content — common in anime): take a
    `chromaprint` fingerprint of several episodes' tails, find the **recurring end-theme**,
    and mark the whole series there.
-4. Series where nothing works (e.g. anime that switches ending song between arcs) are
+5. Series where nothing works (e.g. anime that switches ending song between arcs) are
    **left unmarked** — better that than a marker in the wrong place.
 
-An existing marker is respected; the file's own chapters and intro markers are **never
+The task **saves each series or movie as soon as it is done**, so an Emby restart loses
+nothing; items where nothing was found are not re-analysed for 30 days. An existing
+marker is respected; the file's own chapters and intro markers are **never
 touched** (if rebuilding the list would drop one, the plugin aborts that item's write).
 
 ### Runaway protection (auto-skip)
