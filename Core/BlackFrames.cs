@@ -22,6 +22,12 @@ namespace Emby.CreditsMarker.Core
         public static double? Find(string ffmpeg, string file, double runtime, Settings s, CancellationToken ct)
         {
             if (runtime <= 60 || string.IsNullOrEmpty(file)) return null;
+            return Pick(Blocks(ffmpeg, file, runtime, s, ct), runtime, s);
+        }
+
+        /// <summary>Every black block (absolute seconds) in the last TailFraction of the file.</summary>
+        public static List<(double Start, double End)> Blocks(string ffmpeg, string file, double runtime, Settings s, CancellationToken ct)
+        {
 
             double from = runtime * (1 - s.TailFraction);
             // Keyframe-only decoding is ~10x faster; results land on the keyframe grid (a couple of
@@ -37,7 +43,7 @@ namespace Emby.CreditsMarker.Core
             });
 
             var output = Ffmpeg.Run(ffmpeg, args, Math.Max(60, s.TimeoutSeconds), ct);
-            return Pick(Parse(output.Stderr, from), runtime, s);
+            return Parse(output.Stderr, from);
         }
 
         /// <summary>blackdetect lines -> absolute (start, end) pairs.</summary>

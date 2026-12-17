@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.18.0.0 — 2026-12-17
+- **Credits are measured in seconds before the end, not as a percentage.** Within a
+  series the credits last almost the same time every episode (~3 s spread on 90
+  series) while episode lengths vary, so a percentage drifted by ~8 s.
+- **The recurring end theme (audio fingerprint) is now the main method for series**,
+  and each episode gets its own matched point instead of one shared percentage.
+- A cut to black only counts when 3 of 4 episodes have it at the same distance from
+  the end; a lone episode with nothing to compare against is left unmarked.
+- Tested on ~1,000 real episodes: markers that would cut the episode short (>30 s
+  early) dropped from 22 to 7; coverage of unmarked series ~71%.
+
 ## 1.17.0.0 — 2026-12-17
 - **Fix: the scheduled task never saved most episodes.** It analysed the whole
   library before writing any episode marker, so on a big library interrupted by a

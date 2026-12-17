@@ -191,28 +191,42 @@ public class LocalizedDescriptorTests
 public class ConsensusTests
 {
     [Fact]
-    public void Black_results_agreeing_give_range_and_median()
+    public void Known_tails_that_agree_are_reused()
+        => Assert.Equal(62, Consensus.OfKnownTails(new[] { 61.0, 62, 63, 140 }).Value, 3);
+
+    [Fact]
+    public void Known_tails_need_three()
+        => Assert.Null(Consensus.OfKnownTails(new[] { 60.0, 60 }));
+
+    [Fact]
+    public void Known_tails_without_majority_are_rejected()
+        => Assert.Null(Consensus.OfKnownTails(new[] { 60.0, 61, 62, 100, 130, 160 }));
+
+    [Fact]
+    public void Plausible_credits_length()
     {
-        var c = Consensus.OfBlackResults(new double?[] { 0.95, 0.96, 0.955, null, 0.50 });
-        Assert.NotNull(c);
-        Assert.InRange(c.Value.Median, 0.95, 0.96);
+        Assert.True(Consensus.Plausible(90, 1400));
+        Assert.False(Consensus.Plausible(5, 1400));
+        Assert.False(Consensus.Plausible(500, 1400));
     }
+}
+
+public class FingerprintTests
+{
+    private static Fingerprint.Tail T(uint[] prints, double start) => new Fingerprint.Tail { Prints = prints, Start = start, Runtime = start + prints.Length, PerSecond = 1 };
 
     [Fact]
-    public void Black_results_need_four_episodes()
-        => Assert.Null(Consensus.OfBlackResults(new double?[] { 0.95, 0.95, 0.95 }));
-
-    [Fact]
-    public void Black_results_without_majority_are_rejected()
-        => Assert.Null(Consensus.OfBlackResults(new double?[] { 0.95, 0.96, null, null, null, 0.5 }));
-
-    [Fact]
-    public void Saved_markers_that_agree_are_reused()
-        => Assert.Equal(0.93, Consensus.OfSavedMarkers(new[] { 0.93, 0.931, 0.929, 0.80 }).Value, 3);
-
-    [Fact]
-    public void Saved_markers_too_early_are_not_reused()
-        => Assert.Null(Consensus.OfSavedMarkers(new[] { 0.6, 0.6, 0.6 }));
+    public void Shared_theme_gives_each_episode_its_own_start()
+    {
+        var rnd = new System.Random(1);
+        uint[] Noise(int n) { var a = new uint[n]; for (int i = 0; i < n; i++) a[i] = (uint)rnd.Next(); return a; }
+        var theme = Noise(60);
+        uint[] Ep(int before, int after) => Noise(before).Concat(theme).Concat(Noise(after)).ToArray();
+        var starts = Fingerprint.Starts(new[] { T(Ep(100, 5), 1000), T(Ep(130, 5), 1000), T(Ep(80, 5), 1000) }, 20);
+        Assert.Equal(1100, starts[0].Value, 3);
+        Assert.Equal(1130, starts[1].Value, 3);
+        Assert.Equal(1080, starts[2].Value, 3);
+    }
 }
 
 public class BlackFramesTests
@@ -275,8 +289,15 @@ public class DetectorTests
     public void Series_consensus_is_reused_without_analysis()
     {
         var v = new Video { Path = "x", Runtime = 2000 };
-        var r = D.Series("s", new[] { v }, new[] { 0.95, 0.95, 0.951 }, System.Threading.CancellationToken.None);
+        var r = D.Series("s", new[] { v }, new[] { 100.0, 101, 99 }, System.Threading.CancellationToken.None);
         Assert.Equal("series", r[v].How);
         Assert.Equal(1900, r[v].Seconds, 0);
+    }
+
+    [Fact]
+    public void Lone_episode_without_series_knowledge_is_left_alone()
+    {
+        var v = new Video { Path = "x", Runtime = 2000 };
+        Assert.Empty(D.Series("s", new[] { v }, null, System.Threading.CancellationToken.None));
     }
 }

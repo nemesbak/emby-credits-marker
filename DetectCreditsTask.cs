@@ -108,7 +108,7 @@ namespace Emby.CreditsMarker
 
         private void Process(List<BaseItem> unit, Core.Detector detector, Attempts attempts, PluginOptions o, Stats stats, CancellationToken ct)
         {
-            var saved = new List<double>();                     // the series' existing markers, as fractions
+            var saved = new List<double>();                     // the series' existing markers, as seconds before the end
             var todo = new List<(Core.Video Video, BaseItem Item, IReadOnlyList<MediaBrowser.Model.Entities.ChapterInfo> Chapters)>();
 
             foreach (var item in unit)
@@ -118,7 +118,7 @@ namespace Emby.CreditsMarker
                 if (existing.HasValue && !o.Redetect)
                 {
                     stats.HadMarker++;
-                    saved.Add(existing.Value / Library.Runtime(item));
+                    saved.Add(Library.Runtime(item) - existing.Value);
                     continue;
                 }
                 if (!o.Redetect && attempts.TriedRecently(item.InternalId)) { stats.SkippedTried++; continue; }

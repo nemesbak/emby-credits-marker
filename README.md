@@ -39,14 +39,14 @@ Por orden de prioridad:
    `End Credits` / `Ending` / `Créditos`… en el propio `.mkv`. Si lo hay en la zona
    final (78–99 %), se usa esa posición tal cual — sin `ffmpeg`, y más preciso que
    cualquier análisis.
-2. **Lo que ya sabe la serie.** Si la mayoría de episodios ya marcados de la serie
-   coinciden en el mismo punto (± 1,5 %), el resto se marca ahí sin analizar nada.
-3. **Corte a negro** (`ffmpeg blackdetect` sobre el último ~20 %): coge el bloque de
-   negro sostenido dentro de la ventana esperada. Los episodios se reconcilian **por
-   serie**: si la detección es consistente en la serie, gana y arrastra los outliers.
-3. **Huella de audio** (reserva, para créditos sobre imagen — típico en anime): saca la
-   huella `chromaprint` de la cola de varios episodios, busca la **sintonía final que se
-   repite** y marca la serie entera en ese punto.
+2. **Lo que ya sabe la serie.** Los créditos duran casi lo mismo en todos los episodios.
+   Si los ya marcados coinciden (± 4 s antes del final), el resto se marca igual sin
+   analizar nada.
+3. **Sintonía final** (huella de audio `chromaprint`): compara la cola de cada episodio con
+   la de los siguientes, encuentra la **música de cierre que se repite** y marca cada
+   episodio en su propio punto.
+4. **Corte a negro** (`ffmpeg blackdetect`): solo cuenta si 3 de cada 4 episodios tienen
+   un negro a la misma distancia del final (± 3 s).
 5. Series donde nada funciona (p. ej. anime que cambia de *ending* entre arcos) se
    quedan **sin marcar** — mejor eso que un marcador en el sitio equivocado.
 
@@ -105,14 +105,13 @@ In priority order:
    `End Credits` / `Ending` / `Dub credits`… inside the `.mkv`. If one sits in the end
    zone (78–99%), its position is used as-is — no `ffmpeg`, and more accurate than any
    analysis.
-2. **What the series already knows.** If most already-marked episodes of the series
-   agree on the same point (±1.5%), the rest are marked there without any analysis.
-3. **Hard cut to black** (`ffmpeg blackdetect` over the last ~20%): pick the sustained
-   black block inside the expected window. Episodes are reconciled **per series**: where
-   detection agrees across the series it wins and pulls stray episodes onto the consensus.
-3. **Audio fingerprint** (fallback, for credits over content — common in anime): take a
-   `chromaprint` fingerprint of several episodes' tails, find the **recurring end-theme**,
-   and mark the whole series there.
+2. **What the series already knows.** Credits last about the same in every episode. If
+   the marked ones agree (±4 s before the end), the rest are marked the same way with no
+   analysis.
+3. **End theme** (`chromaprint` audio fingerprint): compare each episode's tail with the
+   next ones, find the **recurring end music** and mark each episode at its own match.
+4. **Cut to black** (`ffmpeg blackdetect`): only counts when 3 of 4 episodes have black
+   at the same distance from the end (±3 s).
 5. Series where nothing works (e.g. anime that switches ending song between arcs) are
    **left unmarked** — better that than a marker in the wrong place.
 

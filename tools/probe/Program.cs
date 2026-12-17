@@ -17,6 +17,7 @@ using Emby.CreditsMarker.Core;
 var ffmpeg = args[0];
 var doc = JsonDocument.Parse(File.ReadAllText(args[1])).RootElement;
 bool hide = args.Contains("--hide-embedded");
+Ffmpeg.CacheDir = Environment.GetEnvironmentVariable("PROBE_CACHE");
 var detector = new Detector(ffmpeg, new Settings(), msg => Console.Error.WriteLine(msg));
 
 Video ToVideo(JsonElement e) => new Video
@@ -30,6 +31,26 @@ Video ToVideo(JsonElement e) => new Video
                                        e.GetProperty("runtime").GetDouble()),
     Tag = e.GetProperty("id").GetInt64()
 };
+
+if (args.Contains("--dump-black"))
+{
+    // Raw material for tuning: every black block in the last 25% of each video.
+    var wide = new Settings { TailFraction = 0.25 };
+    var all = new System.Collections.Generic.List<JsonElement>();
+    if (doc.TryGetProperty("series", out var ss)) foreach (var s in ss.EnumerateArray()) all.AddRange(s.GetProperty("episodes").EnumerateArray());
+    if (doc.TryGetProperty("movies", out var ms)) all.AddRange(ms.EnumerateArray());
+    foreach (var e in all)
+    {
+        var v = ToVideo(e);
+        try
+        {
+            var b = BlackFrames.Blocks(ffmpeg, v.Path, v.Runtime, wide, CancellationToken.None);
+            Console.WriteLine(JsonSerializer.Serialize(new { id = (long)v.Tag, blocks = b.Select(x => new[] { x.Start, x.End }) }));
+        }
+        catch (Exception ex) { Console.Error.WriteLine($"{v.Path}: {ex.Message}"); }
+    }
+    return;
+}
 
 void Print(Video v, Found f, long ms) => Console.WriteLine(JsonSerializer.Serialize(new
 {

@@ -96,7 +96,7 @@ namespace Emby.CreditsMarker
             if (MarkerWriter.Existing(ep, chapters).HasValue) return;
 
             var video = new Core.Video { Path = ep.Path, Runtime = Library.Runtime(ep), Embedded = MarkerWriter.Embedded(ep, chapters) };
-            var found = detector.Series(ep.SeriesName ?? "?", new[] { video }, SavedFractions(ep), CancellationToken.None);
+            var found = detector.Series(ep.SeriesName ?? "?", new[] { video }, KnownTails(ep), CancellationToken.None);
             if (found.TryGetValue(video, out var f))
             {
                 _markers.Save(ep, f.Seconds, o.AlsoVisibleChapterOnEpisodes, chapters);
@@ -104,8 +104,8 @@ namespace Emby.CreditsMarker
             }
         }
 
-        /// <summary>Credits fractions already saved on the other episodes of this series.</summary>
-        private List<double> SavedFractions(Episode ep)
+        /// <summary>Credits already saved on the other episodes of this series, as seconds before the end.</summary>
+        private List<double> KnownTails(Episode ep)
         {
             var list = new List<double>();
             if (ep.SeriesId == 0) return list;
@@ -114,7 +114,7 @@ namespace Emby.CreditsMarker
                 double rt = Library.Runtime(other);
                 if (rt <= 0 || other.InternalId == ep.InternalId) continue;
                 var at = MarkerWriter.Existing(other, _markers.Chapters(other));
-                if (at.HasValue) list.Add(at.Value / rt);
+                if (at.HasValue) list.Add(rt - at.Value);
             }
             return list;
         }

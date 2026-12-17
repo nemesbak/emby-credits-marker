@@ -6,8 +6,9 @@ using System.Linq;
 namespace Emby.CreditsMarker.Core
 {
     /// <summary>
-    /// Episodes of a series put their credits at roughly the same fraction of the runtime.
-    /// These helpers find that shared fraction, so one odd episode can be corrected.
+    /// Within a series the credits last almost exactly the same number of SECONDS every episode
+    /// (measured on 90 series: ~3 s spread), even when episode lengths differ. So everything here
+    /// works on "tails" = seconds from the credits to the end of the file, not on percentages.
     /// </summary>
     public static class Consensus
     {
@@ -26,30 +27,21 @@ namespace Emby.CreditsMarker.Core
         }
 
         /// <summary>
-        /// Black-frame results of one series' episodes (as fractions; null = nothing found).
-        /// If most of them agree within 3%, returns the agreeing range and its median.
-        /// Needs at least 4 episodes and a 55% majority.
+        /// The tail most of these agree on (within <paramref name="window"/> seconds), or null when
+        /// fewer than <paramref name="minCount"/> values or less than <paramref name="majority"/> of them agree.
         /// </summary>
-        public static (double Low, double High, double Median)? OfBlackResults(IList<double?> fractions)
+        public static double? Agreed(IList<double> tails, double window, double majority, int minCount)
         {
-            var found = fractions.Where(f => f.HasValue).Select(f => f.Value).ToList();
-            if (fractions.Count < 4 || found.Count < 2) return null;
-            var group = DensestCluster(found, 0.03);
-            if (group.Count < Math.Max(2, (int)Math.Ceiling(fractions.Count * 0.55))) return null;
-            return (group[0], group[group.Count - 1], group[group.Count / 2]);
+            if (tails.Count < minCount) return null;
+            var group = DensestCluster(tails, window);
+            if (group.Count < Math.Max(minCount, (int)Math.Ceiling(tails.Count * majority))) return null;
+            return group[group.Count / 2];
         }
 
-        /// <summary>
-        /// Markers already saved on a series' episodes (as fractions). If at least 3 exist and a 60%
-        /// majority agrees within 1.5%, a new episode can simply reuse their median - no ffmpeg.
-        /// </summary>
-        public static double? OfSavedMarkers(IList<double> fractions)
-        {
-            if (fractions.Count < 3) return null;
-            var group = DensestCluster(fractions, 0.015);
-            if (group.Count < Math.Max(3, (int)Math.Ceiling(fractions.Count * 0.6))) return null;
-            double median = group[group.Count / 2];
-            return median < 0.75 || median > 0.995 ? (double?)null : median;
-        }
+        /// <summary>Markers already known for a series (saved or from the files' own chapters): 3+ and a 60% majority within 4 s.</summary>
+        public static double? OfKnownTails(IList<double> tails) => Agreed(tails, 4, 0.6, 3);
+
+        /// <summary>A credits roll lasts between 10 s and a quarter of the video.</summary>
+        public static bool Plausible(double tail, double runtime) => tail >= 10 && tail <= runtime * 0.25;
     }
 }

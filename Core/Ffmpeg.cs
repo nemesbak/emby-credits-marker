@@ -18,7 +18,23 @@ namespace Emby.CreditsMarker.Core
             public int ExitCode;
         }
 
+        /// <summary>Test tool only: when set, identical calls are answered from files in this folder.</summary>
+        public static string CacheDir;
+
         public static Output Run(string ffmpegPath, IEnumerable<string> args, int timeoutSeconds, CancellationToken ct)
+        {
+            if (CacheDir == null) return Start(ffmpegPath, args, timeoutSeconds, ct);
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\u0001", args))));
+            var file = Path.Combine(CacheDir, key);
+            if (File.Exists(file + ".out"))
+                return new Output { Stdout = File.ReadAllBytes(file + ".out"), Stderr = File.ReadAllText(file + ".err"), ExitCode = 0 };
+            var o = Start(ffmpegPath, args, timeoutSeconds, ct);
+            File.WriteAllText(file + ".err", o.Stderr ?? "");
+            File.WriteAllBytes(file + ".out", o.Stdout ?? new byte[0]);
+            return o;
+        }
+
+        private static Output Start(string ffmpegPath, IEnumerable<string> args, int timeoutSeconds, CancellationToken ct)
         {
             var psi = new ProcessStartInfo
             {

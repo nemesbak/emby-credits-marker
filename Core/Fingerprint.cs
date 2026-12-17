@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 
 namespace Emby.CreditsMarker.Core
@@ -63,28 +64,31 @@ namespace Emby.CreditsMarker.Core
         }
 
         /// <summary>
-        /// Compare every pair of tails; each shared run of at least <paramref name="minRunSeconds"/> votes
-        /// for "credits start at X% of the runtime" in both episodes. The densest group of votes wins.
-        /// Null when there aren't enough agreeing votes, or they point somewhere implausible.
+        /// Where the shared end theme starts in each episode (seconds; null = no match). Each episode
+        /// is compared with the next two (in the given order); a shared run of at least
+        /// <paramref name="minRunSeconds"/> is a vote for where it starts in both. Per episode the
+        /// densest group of votes (within 2 s) wins, so one pair matching background music doesn't count.
         /// </summary>
-        public static double? OutroFraction(IList<Tail> tails, double minRunSeconds)
+        public static double?[] Starts(IList<Tail> tails, double minRunSeconds)
         {
-            var votes = new List<double>();
+            var votes = tails.Select(_ => new List<double>()).ToArray();
             for (int i = 0; i < tails.Count; i++)
-            for (int j = i + 1; j < tails.Count; j++)
+            for (int d = 1; d <= 2 && d < tails.Count; d++)
             {
+                int j = (i + d) % tails.Count;
+                if (d == 2 && tails.Count == 3 && i > j) continue;   // 3 episodes: each pair once
+                if (tails.Count == 2 && i == 1) continue;
                 var m = LongestCommonRun(tails[i].Prints, tails[j].Prints, 3);
                 if (m.Length / tails[i].PerSecond < minRunSeconds) continue;
-                votes.Add((tails[i].Start + m.OffsetA / tails[i].PerSecond) / tails[i].Runtime);
-                votes.Add((tails[j].Start + m.OffsetB / tails[j].PerSecond) / tails[j].Runtime);
+                votes[i].Add(tails[i].Start + m.OffsetA / tails[i].PerSecond);
+                votes[j].Add(tails[j].Start + m.OffsetB / tails[j].PerSecond);
             }
-            if (votes.Count < 3) return null;
-
-            // one pair may match background music instead of the end theme - the majority decides
-            var group = Consensus.DensestCluster(votes, 0.025);
-            double median = group[group.Count / 2];
-            if (group.Count < 3 || median < 0.78 || median > 0.995) return null;
-            return median;
+            return votes.Select(v =>
+            {
+                if (v.Count == 0) return (double?)null;
+                var g = Consensus.DensestCluster(v, 2);
+                return g[g.Count / 2];
+            }).ToArray();
         }
 
         public struct Match
