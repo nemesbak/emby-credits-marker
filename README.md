@@ -44,7 +44,9 @@ Por orden de prioridad:
    analizar nada.
 3. **Sintonía final** (huella de audio `chromaprint`): compara la cola de cada episodio con
    la de los siguientes, encuentra la **música de cierre que se repite** y marca cada
-   episodio en su propio punto.
+   episodio en su propio punto. Si lo que se repite llega hasta el final del archivo, suele
+   ser solo el cierre (doblaje y logos): entonces busca antes un corte a negro que compartan
+   3 de cada 4 episodios (± 8 s) y marca ahí.
 4. **Corte a negro** (`ffmpeg blackdetect`): solo cuenta si 3 de cada 4 episodios tienen
    un negro a la misma distancia del final (± 3 s).
 5. Series donde nada funciona (p. ej. anime que cambia de *ending* entre arcos) se
@@ -110,6 +112,9 @@ In priority order:
    analysis.
 3. **End theme** (`chromaprint` audio fingerprint): compare each episode's tail with the
    next ones, find the **recurring end music** and mark each episode at its own match.
+   If the shared part lasts until the end of the file it is usually just the closing (dubbing
+   credits and logos), so it looks for an earlier cut to black that 3 of 4 episodes share
+   (±8 s) and marks there.
 4. **Cut to black** (`ffmpeg blackdetect`): only counts when 3 of 4 episodes have black
    at the same distance from the end (±3 s).
 5. Series where nothing works (e.g. anime that switches ending song between arcs) are

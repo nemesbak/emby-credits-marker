@@ -227,6 +227,42 @@ public class FingerprintTests
         Assert.Equal(1130, starts[1].Value, 3);
         Assert.Equal(1080, starts[2].Value, 3);
     }
+
+    [Theory]
+    [InlineData(2, true)]     // logos: the same until the end of the file
+    [InlineData(40, false)]   // a theme with something different after it
+    public void Tells_whether_the_shared_part_lasts_until_the_end(int after, bool expected)
+    {
+        var rnd = new System.Random(3);
+        uint[] Noise(int n) { var a = new uint[n]; for (int i = 0; i < n; i++) a[i] = (uint)rnd.Next(); return a; }
+        var theme = Noise(60);
+        var eps = new[] { 100, 130, 80 }.Select(n => T(Noise(n).Concat(theme).Concat(Noise(after)).ToArray(), 1000)).ToArray();
+        Fingerprint.Starts(eps, 20, out bool toTheEnd);
+        Assert.Equal(expected, toTheEnd);
+    }
+}
+
+public class BeforeClosingTests
+{
+    private static Dictionary<int, List<double>> Cuts(params double[][] tails) =>
+        tails.Select((t, i) => (i, t)).ToDictionary(x => x.i, x => x.t.ToList());
+
+    [Fact]
+    public void Credits_start_at_the_cut_most_episodes_share()
+    {
+        // closing part 54 s; credits at ~177 s in 3 of 4, plus unrelated dark scenes
+        var r = Detector.BeforeClosing(Cuts(new[] { 176.0, 230 }, new[] { 178.0 }, new[] { 181.0, 120 }, new[] { 90.0 }), 54, 4);
+        Assert.Equal(new[] { 0, 1, 2 }, r.Keys.OrderBy(k => k));
+        Assert.Equal(181, r[2], 3);
+    }
+
+    [Fact]
+    public void Scattered_cuts_decide_nothing() =>
+        Assert.Null(Detector.BeforeClosing(Cuts(new[] { 100.0 }, new[] { 150.0 }, new[] { 200.0 }, new[] { 250.0 }), 54, 4));
+
+    [Fact]
+    public void Cuts_inside_the_closing_part_or_too_far_back_do_not_count() =>
+        Assert.Null(Detector.BeforeClosing(Cuts(new[] { 55.0, 400 }, new[] { 55.0, 400 }, new[] { 55.0, 400 }), 54, 3));
 }
 
 public class BlackFramesTests

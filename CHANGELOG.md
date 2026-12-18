@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.20.0.0 — 2026-12-18
+- **Fewer late markers.** In many series the only audio every episode shares is the
+  very end of the file (dubbing credits and logos); the real credits start 1–4
+  minutes earlier with different music. When the shared audio lasts until the end,
+  the plugin now looks for an earlier cut to black that 3 of 4 episodes have at the
+  same distance from the end (±8 s) and marks there.
+- Tested on 129 series (610 episodes with an embedded credits chapter): markers more
+  than 30 s late dropped from 309 to 188, and those within 10 s rose from 204 to 298.
+- Known limit: a short last scene or an epilogue text between that cut and the rest of
+  the credits falls after the marker. Found in 4 episodes when checking frames of the
+  new earlier markers (15-35 s early).
+
 ## 1.19.0.0 — 2026-12-17
 - **Settings cut from 26 to 11.** Tuning knobs (thresholds, tail lengths, timeouts,
   fallbacks) are gone: the values proven on ~1,000 episodes are now fixed. What is

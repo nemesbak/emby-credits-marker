@@ -27,7 +27,8 @@ namespace Emby.CreditsMarker.Core
     /// the test tool run exactly the same code. Cheapest source first:
     ///   1. the file's own "Credits" chapter;
     ///   2. (episodes) the credits length the series already knows - no ffmpeg at all;
-    ///   3. (episodes) the recurring end-theme music, found by audio fingerprint;
+    ///   3. (episodes) the recurring end-theme music, found by audio fingerprint - moved back to the cut to
+    ///      black before it when that music is only the closing dub credits and logos;
     ///   4. (episodes) a cut to black the same number of seconds before the end in most episodes;
     ///   movies: their chapter, else the longest cut to black near the end.
     /// </summary>
@@ -98,27 +99,19 @@ namespace Emby.CreditsMarker.Core
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { _log($"fingerprint failed on '{v.Path}': {ex.Message}"); }
                 }
-                var starts = Fingerprint.Starts(tails.Select(x => x.T).ToList(), _s.FingerprintMinRunSeconds);
+                var starts = Fingerprint.Starts(tails.Select(x => x.T).ToList(), _s.FingerprintMinRunSeconds, out bool toTheEnd);
                 var own = new Dictionary<Video, double>();
                 for (int i = 0; i < tails.Count; i++)
                     if (starts[i].HasValue) own[tails[i].V] = tails[i].V.Runtime - starts[i].Value;
-                if (Settle(name, "fingerprint", todo, own, tolerance: 5, majority: 0.5, result)) return result;
+                if (Settle(name, "fingerprint", todo, own, tolerance: 5, majority: 0.5, result))
+                {
+                    if (toTheEnd) BeforeClosing(name, ordered, result, ct);
+                    return result;
+                }
             }
 
             // 3. A cut to black at the same distance from the end in most episodes.
-            var candidates = new Dictionary<Video, List<double>>();
-            foreach (var v in ordered)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    candidates[v] = BlackFrames.Blocks(_ffmpeg, v.Path, v.Runtime, _s, ct)
-                        .Where(b => b.Start >= v.Runtime * _s.EarliestFraction && b.Start <= v.Runtime * _s.LatestFraction && b.End - b.Start >= _s.MinBlackSeconds)
-                        .Select(b => v.Runtime - b.Start).ToList();
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { _log($"ffmpeg failed on '{v.Path}': {ex.Message}"); }
-            }
+            var candidates = BlackTails(ordered, ct);
             var vote = BlackVote(candidates, tolerance: 3);
             if (vote.HasValue && vote.Value.Votes >= Math.Max(3, Math.Ceiling(todo.Count * 0.75)) && Consensus.Plausible(vote.Value.Tail, todo[0].Runtime))
             {
@@ -133,6 +126,67 @@ namespace Emby.CreditsMarker.Core
 
             _log($"'{name}': no reliable credits signal - left unmarked.");
             return result;
+        }
+
+        /// <summary>Per episode, how long before the end (s) each long enough cut to black starts.</summary>
+        private Dictionary<Video, List<double>> BlackTails(IEnumerable<Video> videos, CancellationToken ct)
+        {
+            var tails = new Dictionary<Video, List<double>>();
+            foreach (var v in videos)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    tails[v] = BlackFrames.Blocks(_ffmpeg, v.Path, v.Runtime, _s, ct)
+                        .Where(b => b.Start >= v.Runtime * _s.EarliestFraction && b.Start <= v.Runtime * _s.LatestFraction && b.End - b.Start >= _s.MinBlackSeconds)
+                        .Select(b => v.Runtime - b.Start).ToList();
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { _log($"ffmpeg failed on '{v.Path}': {ex.Message}"); }
+            }
+            return tails;
+        }
+
+        /// <summary>
+        /// The end theme found runs until the end of the file: often that is only the dub credits and logos, and
+        /// the real credits (different music each time) start 1-3 minutes earlier. If at least 3 of 4 episodes
+        /// cut to black at about the same distance before it, the credits start there.
+        /// </summary>
+        private void BeforeClosing(string name, IList<Video> episodes, Dictionary<Video, Found> result, CancellationToken ct)
+        {
+            var closing = Median(episodes.Select(v => v.Runtime - result[v].Seconds));
+            var earlier = BeforeClosing(BlackTails(episodes, ct), closing, episodes.Count);
+            if (earlier == null) return;
+            var usual = Median(earlier.Values);
+            foreach (var v in episodes)
+            {
+                bool mine = earlier.TryGetValue(v, out var t);
+                result[v] = new Found { Seconds = v.Runtime - (mine ? t : usual), How = mine ? "black" : "black-series" };
+            }
+            _log($"'{name}': the shared ending ({closing:0}s) is only the closing part; credits last ~{usual:0}s ({earlier.Count}/{episodes.Count} episodes agree).");
+        }
+
+        /// <summary>The episodes' own cuts to black before the closing part, or null when they don't agree.</summary>
+        public static Dictionary<T, double> BeforeClosing<T>(Dictionary<T, List<double>> blacks, double closing, int episodes)
+        {
+            const double tolerance = 8;
+            var near = blacks.ToDictionary(kv => kv.Key, kv => kv.Value.Where(t => t >= closing + 10 && t <= closing + 240).ToList());
+            double? best = null;
+            int votes = 0;
+            foreach (var t in near.Values.SelectMany(x => x).OrderBy(x => x))   // a tie goes to the latest point: safer
+            {
+                int n = near.Values.Count(list => list.Any(o => Math.Abs(o - t) <= tolerance));
+                if (n > votes) { votes = n; best = t; }
+            }
+            if (best == null || votes < Math.Max(3, Math.Ceiling(episodes * 0.75))) return null;
+            return near.Where(kv => kv.Value.Any(o => Math.Abs(o - best.Value) <= tolerance))
+                       .ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(o => Math.Abs(o - best.Value)).First());
+        }
+
+        private static double Median(IEnumerable<double> values)
+        {
+            var s = values.OrderBy(x => x).ToList();
+            return s[s.Count / 2];
         }
 
         /// <summary>

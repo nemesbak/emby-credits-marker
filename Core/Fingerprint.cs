@@ -69,8 +69,13 @@ namespace Emby.CreditsMarker.Core
         /// <paramref name="minRunSeconds"/> is a vote for where it starts in both. Per episode the
         /// densest group of votes (within 2 s) wins, so one pair matching background music doesn't count.
         /// </summary>
-        public static double?[] Starts(IList<Tail> tails, double minRunSeconds)
+        public static double?[] Starts(IList<Tail> tails, double minRunSeconds) => Starts(tails, minRunSeconds, out _);
+
+        /// <param name="toTheEnd">True when the shared runs last until the end of the file. Then they may be just the
+        /// closing part every episode has (dub credits, studio logos), with the real credits starting before it.</param>
+        public static double?[] Starts(IList<Tail> tails, double minRunSeconds, out bool toTheEnd)
         {
+            int runs = 0, closing = 0;
             var votes = tails.Select(_ => new List<double>()).ToArray();
             for (int i = 0; i < tails.Count; i++)
             for (int d = 1; d <= 2 && d < tails.Count; d++)
@@ -80,9 +85,12 @@ namespace Emby.CreditsMarker.Core
                 if (tails.Count == 2 && i == 1) continue;
                 var m = LongestCommonRun(tails[i].Prints, tails[j].Prints, 3);
                 if (m.Length / tails[i].PerSecond < minRunSeconds) continue;
+                runs++;
+                if (tails[i].Prints.Length - (m.OffsetA + m.Length) <= 5 * tails[i].PerSecond) closing++;
                 votes[i].Add(tails[i].Start + m.OffsetA / tails[i].PerSecond);
                 votes[j].Add(tails[j].Start + m.OffsetB / tails[j].PerSecond);
             }
+            toTheEnd = runs > 0 && closing * 2 >= runs;
             return votes.Select(v =>
             {
                 if (v.Count == 0) return (double?)null;
